@@ -80,6 +80,7 @@ la lambda job valorizza `skipSenderLimit = true` e incrementa la quota mittente 
 | KINESIS_PAPERDELIVERY_COUNTERTTLDAYS        | TTL in giorni per i contatori                                                                                                                    | No           | 14      |
 | KINESIS_EVENTSRECORDTTLSECONDS              | TTL in secondi per i record degli eventi Kinesis                                                                                                 | Sì           |         |
 | KINESIS_BATCHSIZE                           | Dimensione massima del batch per l'elaborazione delle notifiche                                                                                  | No           |         |
+| KINESIS_PAPERDELIVERY_TTLDAYS               | TTL in giorni per i record della tabella pn-DelayerPaperDelivery                                                                                 | No           | 1825    |
 
 ### pn-delayer-sender-priority-job
 
@@ -88,6 +89,7 @@ la lambda job valorizza `skipSenderLimit = true` e incrementa la quota mittente 
 * Riordina le spedizioni in base alla priorità assegnata dal mittente, mantenendo invariato l'insieme delle date di ordinamento originarie.
 * Assegna le date di ordinamento più vecchie alle spedizioni con priorità più alta, in modo che vengano elaborate per prime nei job successivi.
 * Aggiorna la sort key delle spedizioni (eliminando il vecchio record e inserendo quello con la nuova sort key in transazione) nella `PaperDeliveryTable`.
+* Preserva l'attributo `ttl` dei record riscritti; se assente o non valido, assegna `now + PN_DELAYER_PAPERDELIVERYTTLDAYS` giorni (epoch secondi).
 
 #### Riordinamento per priorità del mittente
 
@@ -279,22 +281,23 @@ capacità aggregata del gruppo `Fulmine + Poste`. Se invece entrambi i recapitis
 `products = [AR]`, `capacity = 700` e il denominatore sarebbe solo `totalEstimateCounter[AR]`.
 
 #### Configurazione
-| Variabile Ambiente                                    | Descrizione                                                                                                                                    | Default | Obbligatorio |
-|-------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|---------|--------------|
-| PN_DELAYER_PAPERDELIVERYPRIORITYPARAMETERNAME         | Nome del parametro contenente l'ordine di priorità delle spedizioni                                                                            | -       | Si           |
-| PN_DELAYER_DAO_PAPERDELIVERYQUERYLIMIT                | Query limit per la tabella contenente le spedizioni                                                                                            | 5       | No           |
+| Variabile Ambiente                                    | Descrizione                                                                                                                                     | Default | Obbligatorio |
+|-------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|---------|--------------|
+| PN_DELAYER_PAPERDELIVERYPRIORITYPARAMETERNAME         | Nome del parametro contenente l'ordine di priorità delle spedizioni                                                                             | -       | Si           |
+| PN_DELAYER_DAO_PAPERDELIVERYQUERYLIMIT                | Query limit per la tabella contenente le spedizioni                                                                                             | 5       | No           |
 | PN_DELAYER_DAO_PAPERDELIVERYCOUNTERTABLENAME          | Nome della tabella DynamoDB per i contatori di RS e Secondi tentativi, il contatore della capacità di stampa, e i contatori dei moduli commessa | -       | Si           |
-| PN_DELAYER_DAO_PAPERDELIVERYSENDERLIMITTABLENAME      | Nome della tabella DynamoDB contenente le stime dei mittenti derivanti dai moduli commessa                                                     | -       | Si           |
-| PN_DELAYER_DAO_PAPERDELIVERYUSEDSENDERLIMITTABLENAME  | Nome della tabella DynamoDB contenente le spedizioni inviate allo step successivo raggruppate per mittente-prodotto-provincia                  | -       | Si           |
-| PN_DELAYER_DAO_PAPERDELIVERYDRIVERCAPACITIESTABLENAME | Nome della tabella DynamoDB per le capacità di recapito                                                                                        | -       | Si           |
-| PN_DELAYER_DAO_PAPERDELIVERYTABLENAME                 | Nome della tabella DynamoDB contenente le spedizioni da valutare                                                                               | -       | Si           |
-| PN_DELAYER_EVALUATESENDERLIMITJOBINPUT_PROVINCE       | Provincia di input per la singola esecuzione del JOB                                                                                           |         | No           |
-| PN_DELAYER_ACTUALTENDERID                             | id della gara attiva                                                                                                                           |         | No           |
-| PN_DELAYER_WORKFLOWSTEP                               | Workflow step = EVALUATE_SENDER_LIMIT                                                                                                          |         | No           |
-| PN_DELAYER_PAPERCHANNELTENDERAPILAMBDAARN             | Nome della lambda di paperChannel per il recupero dei recapitisti                                                                              | -       | Si           |
-| PN_DELAYER_DELIVERYDATEDAYOFWEEK                      | Giorno iniziale per la settimana di cutOff                                                                                                     | 1       | No           |
-| PN_DELAYER_PRINTCAPACITY                              | capacità di stampa giornaliera nel formato '1970-01-01;180000'                                                                                 | -       | Si           |
-| PN_DELAYER_ENABLEPRIORITYRESIDUALFLOW                 | Abilita il flusso prioritario residual nei job di pianificazione                                                                               | false   | Si           |
+| PN_DELAYER_DAO_PAPERDELIVERYSENDERLIMITTABLENAME      | Nome della tabella DynamoDB contenente le stime dei mittenti derivanti dai moduli commessa                                                      | -       | Si           |
+| PN_DELAYER_DAO_PAPERDELIVERYUSEDSENDERLIMITTABLENAME  | Nome della tabella DynamoDB contenente le spedizioni inviate allo step successivo raggruppate per mittente-prodotto-provincia                   | -       | Si           |
+| PN_DELAYER_DAO_PAPERDELIVERYDRIVERCAPACITIESTABLENAME | Nome della tabella DynamoDB per le capacità di recapito                                                                                         | -       | Si           |
+| PN_DELAYER_DAO_PAPERDELIVERYTABLENAME                 | Nome della tabella DynamoDB contenente le spedizioni da valutare                                                                                | -       | Si           |
+| PN_DELAYER_EVALUATESENDERLIMITJOBINPUT_PROVINCE       | Provincia di input per la singola esecuzione del JOB                                                                                            |         | No           |
+| PN_DELAYER_ACTUALTENDERID                             | id della gara attiva                                                                                                                            |         | No           |
+| PN_DELAYER_WORKFLOWSTEP                               | Workflow step = EVALUATE_SENDER_LIMIT                                                                                                           |         | No           |
+| PN_DELAYER_PAPERCHANNELTENDERAPILAMBDAARN             | Nome della lambda di paperChannel per il recupero dei recapitisti                                                                               | -       | Si           |
+| PN_DELAYER_DELIVERYDATEDAYOFWEEK                      | Giorno iniziale per la settimana di cutOff                                                                                                      | 1       | No           |
+| PN_DELAYER_PRINTCAPACITY                              | capacità di stampa giornaliera nel formato '1970-01-01;180000'                                                                                  | -       | Si           |
+| PN_DELAYER_ENABLEPRIORITYRESIDUALFLOW                 | Abilita il flusso prioritario residual nei job di pianificazione                                                                                | false   | Si           |
+| PN_DELAYER_PAPERDELIVERYTTLDAYS                       | TTL in giorni per i record della tabella pn-DelayerPaperDelivery                                                                                | -       | Si           |
 
 ### pn-delayer-residual-capacity-job-definition
 
@@ -321,6 +324,7 @@ capacità aggregata del gruppo `Fulmine + Poste`. Se invece entrambi i recapitis
 | PN_DELAYER_DAO_PAPERDELIVERYQUERYLIMIT                            | Query limit per la tabella contenente le spedizioni                                                                                             | 5       | No           |
 | PN_DELAYER_DAO_PAPERDELIVERYCOUNTERTABLENAME                      | Nome della tabella DynamoDB per i contatori di RS e Secondi tentativi, il contatore della capacità di stampa, e i contatori dei moduli commessa | -       | Si           |
 | PN_DELAYER_PRINTCAPACITY                                          | capacità di stampa giornaliera nel formato '1970-01-01;180000'                                                                                  | -       | Si           |
+| PN_DELAYER_PAPERDELIVERYTTLDAYS                                   | TTL in giorni per i record della tabella pn-DelayerPaperDelivery                                                                                | -       | Si           |
 
 ### pn-delayer-driver-capacity-job-definition
 
@@ -347,6 +351,7 @@ capacità aggregata del gruppo `Fulmine + Poste`. Se invece entrambi i recapitis
 | PN_DELAYER_DAO_PAPERDELIVERYQUERYLIMIT                           | Query limit per la tabella contenente le spedizioni                                                                                             | 5       | No           |
 | PN_DELAYER_DAO_PAPERDELIVERYCOUNTERTABLENAME                     | Nome della tabella DynamoDB per i contatori di RS e Secondi tentativi, il contatore della capacità di stampa, e i contatori dei moduli commessa | -       | Si           |
 | PN_DELAYER_PRINTCAPACITY                                         | capacità di stampa giornaliera nel formato '1970-01-01;180000'                                                                                  | -       | Si           |
+| PN_DELAYER_PAPERDELIVERYTTLDAYS                                  | TTL in giorni per i record della tabella pn-DelayerPaperDelivery                                                                                | -       | Si           |
 
 
 ### pn-delayerToPaperChannelLambda
@@ -354,14 +359,16 @@ capacità aggregata del gruppo `Fulmine + Poste`. Se invece entrambi i recapitis
 - Invia le spedizioni che rientrano nella capacità di stampa alla prepare fase 2
   e le eccedenze alla settimana successiva.
 - Legge e scrive sulla tabella DynamoDB: PaperDelivery (aggiornando il `workflowStep` a `SENT_TO_PREPARE_PHASE_2` o `EVALUATE_SENDER_LIMIT`)
+- Preserva l'attributo `ttl` dei record con scadenza già valorizzata, sia nel passaggio a `SENT_TO_PREPARE_PHASE_2` sia nel rinvio a `EVALUATE_SENDER_LIMIT` della settimana successiva.
+- Se il record sorgente non ha un `ttl` valido (assente, nullo o non positivo), assegna come fallback una scadenza pari all'istante corrente più la durata configurata. Il valore è espresso in epoch secondi.
 
 #### Configurazione
-| Variabile Ambiente               | Descrizione                                                                                                                                     | Default  | Obbligatorio |
-|----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|----------|--------------|
-| PAPER_DELIVERY_QUERYLIMIT        | Query limit per la tabella contenente le spedizioni                                                                                             | 1000     | No           |
-| PN_DELAYER_DELIVERYDATEDAYOFWEEK | Giorno iniziale per la settimana di cutOff                                                                                                      | 1        | No           |
-| PN_MAXPAPERDELIVERIESFOREXECUTION | Limite massimo di spedizioni processabili in una singola esecuzione ricorsiva                                                                  | -        | Sì           |
-
+| Variabile Ambiente                | Descrizione                                                                                                                                     | Default  | Obbligatorio |
+|-----------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|----------|--------------|
+| PAPER_DELIVERY_QUERYLIMIT         | Query limit per la tabella contenente le spedizioni                                                                                             | 1000     | No           |
+| PN_DELAYER_DELIVERYDATEDAYOFWEEK  | Giorno iniziale per la settimana di cutOff                                                                                                      | 1        | No           |
+| PN_MAXPAPERDELIVERIESFOREXECUTION | Limite massimo di spedizioni processabili in una singola esecuzione ricorsiva                                                                   | -        | Sì           |
+| PN_DELAYER_PAPERDELIVERY_TTLDAYS  | Durata in giorni usata come fallback per i record privi di una scadenza valida; non modifica i TTL già presenti                                  | 1825     | No           |
 
 
 ### pn-delayer-receiverOrdersSendersLambda
@@ -376,3 +383,24 @@ capacità aggregata del gruppo `Fulmine + Poste`. Se invece entrambi i recapitis
 | PAPER_CHANNEL_PROVINCE_TABLENAME      | Nome della tabella DynamoDB per le province                                                                                                     | -       | Si             |
 | PAPER_DELIVERY_SENDER_LIMIT_TABLENAME | Nome della tabella dynamo db per le stime dei mittenti                                                                                          | -       | Si             |
 | PAPER_DELIVERY_COUNTERS_TABLENAME     | Nome della tabella DynamoDB per i contatori di RS e Secondi tentativi, il contatore della capacità di stampa, e i contatori dei moduli commessa | -       | Si             |
+
+
+
+### pn-kinesisNotificationCancellationLambda
+
+#### Responsabilità
+- Consuma gli eventi CDC di inserimento della tabella `pn-Timelines`. Il filtro dell'event source seleziona le categorie`NOTIFICATION_CANCELLATION_REQUEST` e `NOTIFICATION_VIEWED_CREATION_REQUEST`, in assenza dell'attributo `communicationType`.
+- Recupera dal Timeline Service gli elementi della notifica e seleziona quelli di categoria `PREPARE_ANALOG_DOMICILE` o`PREPARE_SIMPLE_REGISTERED_LETTER`.
+- Per ciascun elemento, recupera il record PaperDelivery più recente tramite l'indice `requestId-CreatedAt-index`, utilizzando l'elementId come requestId.
+- Annulla la pianificazione soltanto per i record nello step`EVALUATE_SENDER_LIMIT` la cui data, ricavata dalla partition key, è diversa dalla data corrente UTC.
+- Esegue una transazione DynamoDB che elimina il record originale e inserisce una copia con partition key `DELETED~<pk originale>`e `workflowStep` impostato a `DELETED`.
+- Preserva gli altri attributi del record, incluso `ttl`, senza ricalcolarne o rinnovarne la scadenza. Se l'attributo è assente, rimane assente anche nella copia.
+- Restituisce gli identificativi dei record Kinesis per cui la transazione fallisce tramite `batchItemFailures`, per consentirne la rielaborazione.
+- Legge e scrive sulla tabella DynamoDB `pn-DelayerPaperDelivery`.
+
+#### Configurazione
+
+| Variabile Ambiente                | Descrizione                                                                                        | Default | Obbligatorio |
+|-----------------------------------|----------------------------------------------------------------------------------------------------|---------|--------------|
+| DELAYER_PAPER_DELIVERY_TABLE_NAME | Nome della tabella DynamoDB contenente i record PaperDelivery                                      | -       | Sì           |
+| TIMELINE_SERVICE_BASE_PATH        | URL base del Timeline Service; il deploy lo configura tramite l'Application Load Balancer interno  | -       | Sì           |

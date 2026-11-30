@@ -130,5 +130,43 @@ describe("dynamo.js – cancellation logic", () => {
         kinesisSequenceNumber: "seq-3"
       });
     });
+
+    it("preserves ttl in the DELETED record without modifying the source", async () => {
+      mockSend.resolves({});
+
+      const item = {
+        pk: "2026-11-30~EVALUATE_SENDER_LIMIT",
+        sk: "RM~2026-11-30T10:00:00Z~request-1",
+        requestId: "request-1",
+        workflowStep: "EVALUATE_SENDER_LIMIT",
+        ttl: 1893456000
+      };
+      const originalItem = { ...item };
+
+      const result = await dynamo.executeTransactions([item], "seq-ttl");
+
+      expect(result).to.deep.equal({
+        success: true,
+        kinesisSequenceNumber: "seq-ttl"
+      });
+      expect(mockSend.calledOnce).to.be.true;
+
+      const command = mockSend.firstCall.args[0];
+      expect(command).to.be.instanceOf(TransactWriteCommand);
+
+      const actions = command.params.TransactItems;
+      expect(actions).to.have.length(2);
+      expect(actions[0].Delete.Key).to.deep.equal({
+        pk: originalItem.pk,
+        sk: originalItem.sk
+      });
+      expect(actions[1].Put.Item).to.deep.equal({
+        ...originalItem,
+        pk: `DELETED~${originalItem.pk}`,
+        workflowStep: "DELETED"
+      });
+
+      expect(item).to.deep.equal(originalItem);
+    });
   });
 });

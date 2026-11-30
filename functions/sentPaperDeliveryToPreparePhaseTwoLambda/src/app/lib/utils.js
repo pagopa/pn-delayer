@@ -1,3 +1,9 @@
+const paperDeliveryTtlDays = parseInt(process.env.DELAYER_PAPER_DELIVERY_TTLDAYS, 10) || 1825;
+
+function calculateTtl(ttlDays){
+  return Math.floor(Date.now() / 1000) + ttlDays * 86400;
+}
+
 function buildPaperDeliveryRecord(payload) {
   const date = retrieveDate(payload);
   return {
@@ -22,7 +28,8 @@ function buildPaperDeliveryRecord(payload) {
     communicationType: payload.communicationType,
     senderPriority: payload.senderPriority,
     virtualNotificationSentAt: payload.virtualNotificationSentAt,
-    oldSk: payload.oldSk
+    oldSk: payload.oldSk,
+    ttl: payload.ttl != null && payload.ttl > 0 ? payload.ttl : calculateTtl(paperDeliveryTtlDays)
   };
 }
 
