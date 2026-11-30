@@ -105,6 +105,12 @@ class EvaluateSenderPriorityJobServiceTest {
                 false
         );
 
+        lowPriority.setTtl(1893456000L);
+        lowPriorityDelayed.setTtl(1893542400L);
+        lowPriorityDelayedWithPrevious.setTtl(1893628800L);
+        mediumPriority.setTtl(1893715200L);
+        highPriority.setTtl(1893801600L);
+
         Page<PaperDelivery> page = page(
                 List.of(lowPriorityDelayed, lowPriority, lowPriorityDelayedWithPrevious, mediumPriority, highPriority),
                 Collections.emptyMap()
@@ -152,6 +158,12 @@ class EvaluateSenderPriorityJobServiceTest {
         assertEquals("RM~2025-01-03T10:00:01Z~req-low-3", reordered.getLast().getOldSk());
         assertEquals("2025-01-06T10:01:00Z", reordered.getLast().getVirtualNotificationSentAt());
         assertFalse(reordered.getLast().isSkipSenderLimit());
+
+        assertEquals(Long.valueOf(1893801600L), reordered.get(0).getTtl());
+        assertEquals(Long.valueOf(1893715200L), reordered.get(1).getTtl());
+        assertEquals(Long.valueOf(1893542400L), reordered.get(2).getTtl());
+        assertEquals(Long.valueOf(1893456000L), reordered.get(3).getTtl());
+        assertEquals(Long.valueOf(1893628800L), reordered.get(4).getTtl());
 
         verify(paperDeliveryUtils, times(1)).transactReorderedDeliveries(anyList());
     }

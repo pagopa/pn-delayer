@@ -2143,6 +2143,7 @@ Resources:
           PAPER_DELIVERY_QUERYLIMIT: !Ref PaperDeliveryQueryLimit
           PN_DELAYER_DELIVERYDATEDAYOFWEEK: !Ref DeliveryDateDayOfWeek
           PN_MAXPAPERDELIVERIESFOREXECUTION: !Ref MaxPaperDeliveriesForExecution
+          PN_DELAYER_PAPERDELIVERY_TTLDAYS: !Ref PaperDeliveryTtlDays
       TracingConfig:
         Mode: Active
       Layers:

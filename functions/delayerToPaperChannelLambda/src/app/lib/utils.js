@@ -1,8 +1,13 @@
 const { LocalDate } = require('@js-joda/core');
+const paperDeliveryTtlDays = parseInt(process.env.PN_DELAYER_PAPERDELIVERY_TTLDAYS, 10) || 1825;
 
 function chunkArray(messages, size) {
     return Array.from({ length: Math.ceil(messages.length / size) },
     (_, i) => messages.slice(i * size, i * size + size));
+}
+
+function calculateTtl(ttlDays){
+  return Math.floor(Date.now() / 1000) + ttlDays * 86400;
 }
 
 function mapToPaperDeliveryForGivenStep(item, deliveryWeek, step) {
@@ -35,7 +40,8 @@ function mapToPaperDeliveryForGivenStep(item, deliveryWeek, step) {
     senderPaIdOriginalSentAt: item.senderPaIdOriginalSentAt,
     communicationType: item.communicationType,
     delayed: item.delayed,
-    skipSenderLimit: item.skipSenderLimit
+    skipSenderLimit: item.skipSenderLimit,
+    ttl: item.ttl != null && item.ttl > 0 ? item.ttl : calculateTtl(paperDeliveryTtlDays)
   };
 
   return Object.fromEntries(
