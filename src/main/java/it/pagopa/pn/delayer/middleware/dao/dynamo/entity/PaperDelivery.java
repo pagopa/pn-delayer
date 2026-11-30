@@ -128,9 +128,7 @@ public class PaperDelivery {
         this.senderPaIdOriginalSentAt = getSenderPaIdOriginalSentAt(paperDelivery, date);
         this.delayed = paperDelivery.isDelayed();
         this.skipSenderLimit = paperDelivery.isSkipSenderLimit();
-        this.ttl = paperDelivery.getTtl() != null && paperDelivery.getTtl() > 0
-                ? paperDelivery.getTtl()
-                : Instant.now().plus(Duration.ofDays(paperDeliveryTtlDays)).getEpochSecond();
+        this.ttl = Instant.now().plus(Duration.ofDays(paperDeliveryTtlDays)).getEpochSecond();
     }
 
     @DynamoDbAttribute(COL_SKIP_SENDER_LIMIT)

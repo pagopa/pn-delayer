@@ -2993,6 +2993,7 @@ Resources:
           DELIVERYDATEDAYOFWEEK: !Ref DeliveryDateDayOfWeek
           PAPER_DELIVERY_PRIORITY_PARAMETER: "{{resolve:ssm:/config/pn-delayer/paper-delivery-priority}}"
           DELAY_SECONDS: !Ref SwitchOffAlgorithmWaitSeconds
+          DELAYER_PAPER_DELIVERY_TTLDAYS: !Ref PaperDeliveryTtlDays
       TracingConfig:
         Mode: Active
       Layers:
@@ -3068,6 +3069,7 @@ Resources:
         Variables:
           REGION: !Sub ${AWS::Region}
           DELAYER_PAPER_DELIVERY_TABLE_NAME: !Ref PaperDeliveryTableName
+          DELAYER_PAPER_DELIVERY_TTLDAYS: !Ref PaperDeliveryTtlDays
       TracingConfig:
         Mode: Active
       Layers:

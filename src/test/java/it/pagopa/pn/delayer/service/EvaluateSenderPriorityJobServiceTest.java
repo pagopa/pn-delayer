@@ -121,10 +121,13 @@ class EvaluateSenderPriorityJobServiceTest {
         ArgumentCaptor<List<PaperDelivery>> captor = ArgumentCaptor.forClass(List.class);
         when(paperDeliveryUtils.transactReorderedDeliveries(captor.capture()))
                 .thenReturn(Mono.empty());
+        when(pnDelayerConfigs.getPaperDeliveryTtlDays()).thenReturn(1825);
+
+        long beforeExecution = Instant.now().getEpochSecond();
 
         StepVerifier.create(service.startSenderPriorityJob(senderPaId, deliveryWeek))
                 .verifyComplete();
-
+        long afterExecution = Instant.now().getEpochSecond();
         List<PaperDelivery> reordered = captor.getValue();
 
         assertEquals(5, reordered.size());
@@ -159,11 +162,13 @@ class EvaluateSenderPriorityJobServiceTest {
         assertEquals("2025-01-06T10:01:00Z", reordered.getLast().getVirtualNotificationSentAt());
         assertFalse(reordered.getLast().isSkipSenderLimit());
 
-        assertEquals(Long.valueOf(1893801600L), reordered.get(0).getTtl());
-        assertEquals(Long.valueOf(1893715200L), reordered.get(1).getTtl());
-        assertEquals(Long.valueOf(1893542400L), reordered.get(2).getTtl());
-        assertEquals(Long.valueOf(1893456000L), reordered.get(3).getTtl());
-        assertEquals(Long.valueOf(1893628800L), reordered.get(4).getTtl());
+        long ttlSeconds = Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : reordered) {
+            assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeExecution + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterExecution + ttlSeconds);
+        }
 
         verify(paperDeliveryUtils, times(1)).transactReorderedDeliveries(anyList());
     }

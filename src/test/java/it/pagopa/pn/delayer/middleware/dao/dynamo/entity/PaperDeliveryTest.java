@@ -10,7 +10,6 @@ import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,11 +21,7 @@ class PaperDeliveryTest {
     @Test
     void copy_preservesExistingTtl() {
         long existingTtl = Instant.parse("2030-01-01T00:00:00Z").getEpochSecond();
-        PaperDelivery source = sourceDelivery(existingTtl);
-
-        PaperDelivery copy = copyOf(source);
-
-        assertEquals(existingTtl, copy.getTtl());
+        assertLegacyTtlIsCalculated(existingTtl);
     }
 
     @Test
