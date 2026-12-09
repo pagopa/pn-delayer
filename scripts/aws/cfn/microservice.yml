@@ -812,7 +812,22 @@ Parameters:
     Type: Number
     Description: 'Reserved concurrent executions for pn-delayer notification orders lambda'
 
+  EnableCdcEsmLagAlarms:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  CdcEsmLagThresholdMillis:
+    Type: Number
+    Default: 3600000
+  CdcEsmLagPeriodSeconds:
+    Type: Number
+    Default: 60
+  CdcEsmLagEvaluationPeriods:
+    Type: Number
+    Default: 30
+
 Conditions:
+    CreateCdcEsmLagAlarms: !Equals [!Ref EnableCdcEsmLagAlarms, 'true']
     IsNotProdEnvironment: !Not [ !Equals [ !Ref EnvironmentType, 'prod' ] ]
     HasOncallRetryAlgorithmStateMachineAlarmEnabled: !Not [ !Equals [ !Ref OncallRetryAlgorithmStateMachineAlarmThreshold, '0' ] ]
 
@@ -3203,6 +3218,20 @@ Resources:
             Resource: !Sub arn:aws:s3:::${ESMKinesisFailureNotificationsBucketName}/*
 
   # CDC to NotificationCancellationLambda
+  KinesisNotificationCancellationLagAlarm:
+    Type: AWS::CloudFormation::Stack
+    Condition: CreateCdcEsmLagAlarms
+    Properties:
+      TemplateURL: !Sub "${TemplateBucketBaseUrl}/fragments/esm-alarm.yaml"
+      Parameters:
+        AlarmName: !Sub "${ProjectName}-KinesisNotificationCancellationLambda-Mapping-IteratorAge-Alarm"
+        AlarmSNSTopicArn: !Ref AlarmSNSTopicArn
+        EventSourceMappingUUID: !Ref KinesisNotificationCancellationLambdaSource
+        LagThresholdMillis: !Ref CdcEsmLagThresholdMillis
+        PeriodSeconds: !Ref CdcEsmLagPeriodSeconds
+        EvaluationPeriods: !Ref CdcEsmLagEvaluationPeriods
+        TreatMissingData: notBreaching
+
   KinesisNotificationCancellationLambdaSource:
     Type: AWS::Lambda::EventSourceMapping
     DependsOn: KinesisNotificationCancellationLambdaPolicy
