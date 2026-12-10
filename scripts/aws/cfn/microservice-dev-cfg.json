@@ -1,6 +1,5 @@
 {
   "Parameters": {
-    "EnableCdcEsmLagAlarms": "true",
     "MinTasksNumber": "0",
     "MaxTasksNumber": "0",
     "PaperDeliveryQueryLimit": "1000",
