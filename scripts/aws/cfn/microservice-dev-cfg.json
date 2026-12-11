@@ -17,8 +17,6 @@
     "UnifiedDeliveryDriverProvinceParameter": "/config/pn-delayer/unifiedDeliveryDriver-province",
     "SafeStorageCxId":"pn-delayer",
     "PrintCounterTtlDuration": "30d",
-    "ExportDelayerDataLambdaCron": "0 7 ? * 3 *",
-    "ExportDelayerDataRuleState": "DISABLED",
     "DelayerStartWorkflowRuleState": "DISABLED",
     "DelayerToPaperChannelFirstSchedulerState": "DISABLED",
     "DelayerToPaperChannelSecondSchedulerState": "DISABLED",

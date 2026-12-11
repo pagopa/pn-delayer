@@ -18,7 +18,7 @@ Si compone di:
       moduli commessa e persiste i moduli commessa originari
     - **pn-kinesisNotificationCancellationLambda**: gestisce gli eventi di cancellazione e di visualizzazione delle spedizioni
       al fine di escluderli dalla pianificazione se possibile.
-    - **pn-exportDelayerDataLambda** / **pn-exportDryRunDashboardDataLambda**: esportano dati dal Delayer.
+    - **pn-exportDryRunDashboardDataLambda**: esporta i dati dal Delayer.
     - **pn-preRunAlgorithmLambda** : operazioni di pre-run prima dell'esecuzione dell'algoritmo di pianificazione.
     - **pn-preRunRetryLambda**: operazioni di pre-run prima dell'esecuzione del retry dell'algoritmo di pianificazione.
     - **pn-switchOffAlgorithmLambda**: si occupa, in seguito alla disabilitazione della feature dell'invio di tutte le spedizioni
