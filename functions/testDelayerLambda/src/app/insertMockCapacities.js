@@ -20,7 +20,7 @@ const docClient = DynamoDBDocumentClient.from(ddbClient, {
 const lambdaClient = new LambdaClient({});
 
 const TENDER_API_LAMBDA_ARN = process.env.PAPERCHANNELTENDERAPI_LAMBDA_ARN;
-
+const acceptedProducts = ["890","AR","RS"];
 /**
  * INSERT_MOCK_CAPACITIES operation: downloads the CSV and writes rows to DynamoDB.
  * @param {Array<string>} params [fileName]
@@ -51,35 +51,39 @@ exports.insertMockCapacities = async (params = []) => {
     // Ensure we have a Node.js Readable stream
     const stream = Body instanceof Readable ? Body : Readable.from(Body);
 
-    let processed = 0;
+    let processedRows = 0;
     const itemsBuffer = [];
+    // Data di default usata quando activationDateFrom è assente: unica per esecuzione
+    const defaultActivationDateFrom = new Date().toISOString();
 
     for await (const record of stream.pipe(csv({ separator: ";" }))) {
-        processed += 1;
-        const driverCapacity = buildDriverCapacityRecord(record, tenderId);
-        itemsBuffer.push(driverCapacity);
-        if (itemsBuffer.length === 25) {
-            await batchWriteItems(paperDeliveryDriverCapacitiesTableName, itemsBuffer.splice(0, itemsBuffer.length));
-        }
+        const driverCapacity = buildDriverCapacityRecord(record, tenderId, defaultActivationDateFrom);
+        processedRows += driverCapacity.length;
+        itemsBuffer.push(...driverCapacity);
     }
     if (itemsBuffer.length) {
-        await batchWriteItems(paperDeliveryDriverCapacitiesTableName, itemsBuffer);
+        const uniqueItems = [...(new Set(itemsBuffer))];
+
+        const duplicated = uniqueItems.find((item, index) => uniqueItems.findIndex(i => i.pk === item.pk && i.activationDateFrom === item.activationDateFrom) !== index);
+        if (duplicated)
+            throw new Error('Duplicated key');
+
+        await batchWriteItems(paperDeliveryDriverCapacitiesTableName, uniqueItems);
     }
 
-    console.log("Processed data:", processed);
-    return { message: "CSV imported successfully", processed };
-
+    console.log("Processed dynamoDB row:", processedRows);
+    return { message: "CSV imported successfully", processed: processedRows };
  }
 
 
 /**
- * Utility that performs a BatchWriteCommand and retries unprocessed items.
+ * Utility that performs BatchWriteCommands (max 25 items each) and retries unprocessed items.
  * @param {Array<Object>} items
  */
 async function batchWriteItems(paperDeliveryDriverCapacitiesTableName, items) {
-    let unprocessed = items;
-    do {
-        const chunk = unprocessed.splice(0, 25);
+    const pending = [...items];
+    while (pending.length) {
+        const chunk = pending.splice(0, 25);
         const command = new BatchWriteCommand({
             RequestItems: {
                 [paperDeliveryDriverCapacitiesTableName]: chunk.map((Item) => ({
@@ -88,24 +92,26 @@ async function batchWriteItems(paperDeliveryDriverCapacitiesTableName, items) {
             }
         });
         const response = await docClient.send(command);
-        unprocessed = response.UnprocessedItems?.[paperDeliveryDriverCapacitiesTableName]?.map(
+        const unprocessed = response.UnprocessedItems?.[paperDeliveryDriverCapacitiesTableName]?.map(
             (r) => r.PutRequest.Item
         ) || [];
         if (unprocessed.length) {
+            pending.unshift(...unprocessed);
             // simple backoff
             await new Promise((r) => setTimeout(r, 200));
         }
-    } while (unprocessed.length);
+    }
 }
 
 /**
  * Builds a driver capacity record from CSV row
  * @param {Object} record - CSV row object
  * @param {string} tenderId - Active tender ID
- * @returns {Object} DynamoDB item
+ * @param {string} defaultActivationDateFrom - Value used when activationDateFrom is empty
+ * @returns {Array<Object>} DynamoDB items
  * @throws {Error} If required fields are missing or empty
  */
-function buildDriverCapacityRecord(record, tenderId) {
+function buildDriverCapacityRecord(record, tenderId, defaultActivationDateFrom) {
     if (!record.unifiedDeliveryDriver || record.unifiedDeliveryDriver.trim() === '') {
         throw new Error('Field unifiedDeliveryDriver is required and cannot be empty');
     }
@@ -115,24 +121,37 @@ function buildDriverCapacityRecord(record, tenderId) {
     if (!record.capacity || record.capacity.trim() === '') {
         throw new Error('Field capacity is required and cannot be empty');
     }
+    if (!record.products || record.products.trim() === ''){
+        throw new Error('Field products is empty');
+    }
 
-    const mappedRecord = {
-        pk: `${tenderId}~${record.unifiedDeliveryDriver}~${record.geoKey}`,
-        activationDateFrom: record.activationDateFrom === ''
-              ? new Date().toISOString()
-              : record.activationDateFrom,
-        activationDateTo: record.activationDateTo === '' ? undefined : record.activationDateTo,
-        capacity: parseInt(record.capacity, 10),
-        createdAt: new Date().toISOString(),
-        geoKey: record.geoKey,
-        peakCapacity: parseInt(record.peakCapacity, 10),
-        products: record.products === '' ? undefined : record.products.split(',').map((product) => product.trim()),
-        tenderId: tenderId,
-        tenderIdGeoKey: `${tenderId}~${record.geoKey}`,
-        unifiedDeliveryDriver: record.unifiedDeliveryDriver
-    };
+    // I prodotti devono essere tutti validi; vengono normalizzati (trim, deduplica, ordine lessicografico)
+    const rowProducts = record.products.split(",").map(product => product.trim());
+    if(!rowProducts.every(product => acceptedProducts.includes(product)))
+        throw new Error('Field products contains a non valid product');
+    const finalProducts = [...new Set(rowProducts)].sort();
 
-    return mappedRecord;
+    const mappedRecords = [];
+    finalProducts.map(product => {
+        const mappedRecord = {
+            pk: `${tenderId}~${record.unifiedDeliveryDriver}~${record.geoKey}~${product}`,
+            activationDateFrom: record.activationDateFrom === ''
+                ? defaultActivationDateFrom
+                : record.activationDateFrom,
+            activationDateTo: record.activationDateTo === '' ? undefined : record.activationDateTo,
+            capacity: parseInt(record.capacity, 10),
+            createdAt: new Date().toISOString(),
+            geoKey: record.geoKey,
+            peakCapacity: parseInt(record.peakCapacity, 10),
+            products: [...finalProducts],
+            tenderId: tenderId,
+            tenderIdGeoKey: `${tenderId}~${record.geoKey}`,
+            unifiedDeliveryDriver: record.unifiedDeliveryDriver
+        };
+        mappedRecords.push(mappedRecord);
+    })
+
+    return mappedRecords;
 }
 
 /**

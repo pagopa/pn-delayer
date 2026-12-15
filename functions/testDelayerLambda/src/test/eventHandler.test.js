@@ -1210,40 +1210,308 @@ describe("Lambda Delayer Dispatcher", () => {
     assert.ok(payloadBody.downloadUrl);
   });
 
-   it("INSERT_MOCK_CAPACITIES should batch-write items to DynamoDB", async () => {
-      const csvPath = path.join(__dirname, "capacitySample.csv");
-      const csvData = fs.readFileSync(csvPath, "utf8");
-      s3Mock.on(GetObjectCommand).resolves({
-          Body: Readable.from([csvData])
-      });
-      ddbMock.on(BatchWriteCommand).resolves({});
-      lambdaMock.on(InvokeCommand).resolves({
-          Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
-      });
+    it("INSERT_MOCK_CAPACITIES should batch-write items to DynamoDB", async () => {
+        const csvPath = path.join(__dirname, "capacitySample.csv");
+        const csvData = fs.readFileSync(csvPath, "utf8");
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
 
-      const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-PaperDeliveryDriverCapacities","file.csv"] });
-      const body = JSON.parse(result.body);
-      assert.strictEqual(result.statusCode, 200);
-      assert.strictEqual(body.message, "CSV imported successfully");
-      assert.strictEqual(body.processed, 4);
-      assert.strictEqual(ddbMock.commandCalls(BatchWriteCommand).length > 0, true);
-   });
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-PaperDeliveryDriverCapacities","file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode, 200);
+        assert.strictEqual(body.message, "CSV imported successfully");
+        assert.strictEqual(body.processed, 30);
 
-   it("INSERT_MOCK_CAPACITIES salta i record non validi", async () => {
-       const csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\n ;87100;2024-06-01;10;20;[\"AR\"]";
-       s3Mock.on(GetObjectCommand).resolves({
-           Body: Readable.from([csvData])
-       });
-       ddbMock.on(BatchWriteCommand).resolves({});
-       lambdaMock.on(InvokeCommand).resolves({
-           Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
-       });
+        const calls = ddbMock.commandCalls(BatchWriteCommand);
+        assert.deepStrictEqual(calls.map(
+            (call) => call.args[0].input.RequestItems["pn-PaperDeliveryDriverCapacities"].length
+        ), [25, 5]);
+        const items = calls.flatMap(
+            (call) => call.args[0].input.RequestItems["pn-PaperDeliveryDriverCapacities"].map(
+                (request) => request.PutRequest.Item
+            )
+        );
+        const firstRowItems = ["890", "AR", "RS"].map((product) =>
+            items.find((item) => item.pk === `20250319~Poste~RM~${product}`)
+        );
+        assert.deepStrictEqual(firstRowItems.map((item) => item.products), [
+            ["890", "AR", "RS"],
+            ["890", "AR", "RS"],
+            ["890", "AR", "RS"]
+        ]);
+        assert.strictEqual(new Set(firstRowItems.map((item) => item.activationDateFrom)).size, 1);
+        assert.strictEqual(new Set(firstRowItems.map((item) => item.createdAt)).size, 1);
+    });
 
-       const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
-       const body = JSON.parse(result.body);
-       assert.strictEqual(result.statusCode,500);
-       assert.strictEqual(body.message, "Field unifiedDeliveryDriver is required and cannot be empty");
-   });
+    it("INSERT_MOCK_CAPACITIES retries unprocessed items without dropping later batches", async () => {
+        const rows = Array.from({ length: 10 }, (_, index) =>
+            `Poste;${String(index).padStart(5, "0")};10;20;2024-06-01;;890,AR,RS`
+        );
+        const csvData = [
+            "unifiedDeliveryDriver;geoKey;capacity;peakCapacity;activationDateFrom;activationDateTo;products",
+            ...rows
+        ].join("\n");
+        s3Mock.on(GetObjectCommand).resolves({ Body: Readable.from([csvData]) });
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        let invocation = 0;
+        ddbMock.on(BatchWriteCommand).callsFake(async (input) => {
+            invocation += 1;
+            if (invocation === 1) {
+                return {
+                    UnprocessedItems: {
+                        "pn-PaperDeliveryDriverCapacities":
+                            input.RequestItems["pn-PaperDeliveryDriverCapacities"].slice(0, 3)
+                    }
+                };
+            }
+            return {};
+        });
+
+        const result = await handler({
+            operationType: "INSERT_MOCK_CAPACITIES",
+            parameters: ["pn-PaperDeliveryDriverCapacities", "file.csv"]
+        });
+
+        assert.strictEqual(result.statusCode, 200);
+        const calls = ddbMock.commandCalls(BatchWriteCommand);
+        assert.deepStrictEqual(calls.map(
+            (call) => call.args[0].input.RequestItems["pn-PaperDeliveryDriverCapacities"].length
+        ), [25, 8]);
+        const firstBatch = calls[0].args[0].input.RequestItems["pn-PaperDeliveryDriverCapacities"];
+        const retryBatch = calls[1].args[0].input.RequestItems["pn-PaperDeliveryDriverCapacities"];
+        assert.deepStrictEqual(retryBatch.slice(0, 3), firstBatch.slice(0, 3));
+    });
+
+    it("INSERT_MOCK_CAPACITIES trims and deduplicates products in each row", async () => {
+        const csvData = [
+            "unifiedDeliveryDriver;geoKey;capacity;peakCapacity;activationDateFrom;activationDateTo;products",
+            "Poste;87100;10;20;;;AR, 890,AR"
+        ].join("\n");
+        s3Mock.on(GetObjectCommand).resolves({ Body: Readable.from([csvData]) });
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+
+        const result = await handler({
+            operationType: "INSERT_MOCK_CAPACITIES",
+            parameters: ["pn-PaperDeliveryDriverCapacities", "file.csv"]
+        });
+
+        assert.strictEqual(result.statusCode, 200);
+        const requests = ddbMock.commandCalls(BatchWriteCommand)[0].args[0].input
+            .RequestItems["pn-PaperDeliveryDriverCapacities"];
+        const items = requests.map((request) => request.PutRequest.Item);
+        assert.deepStrictEqual(items.map((item) => item.pk), [
+            "20250319~Poste~87100~890",
+            "20250319~Poste~87100~AR"
+        ]);
+        assert.deepStrictEqual(items[0].products, ["890", "AR"]);
+        assert.deepStrictEqual(items[1].products, ["890", "AR"]);
+        assert.strictEqual(items[0].activationDateFrom, items[1].activationDateFrom);
+        assert.strictEqual(items[0].createdAt, items[1].createdAt);
+    });
+
+    it("INSERT_MOCK_CAPACITIES validates every row before writing", async () => {
+        const csvData = [
+            "unifiedDeliveryDriver;geoKey;capacity;peakCapacity;activationDateFrom;activationDateTo;products",
+            "Poste;87100;10;20;2024-06-01;;AR",
+            "Poste;87101;10;20;2024-06-01;;AR,"
+        ].join("\n");
+        s3Mock.on(GetObjectCommand).resolves({ Body: Readable.from([csvData]) });
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+
+        const result = await handler({
+            operationType: "INSERT_MOCK_CAPACITIES",
+            parameters: ["pn-PaperDeliveryDriverCapacities", "file.csv"]
+        });
+
+        assert.strictEqual(result.statusCode, 500);
+        assert.strictEqual(JSON.parse(result.body).message, "Field products contains a non valid product");
+        assert.strictEqual(ddbMock.commandCalls(BatchWriteCommand).length, 0);
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid tenderId is provided.", async () => {
+        const csvPath = path.join(__dirname, "capacitySample.csv");
+        const csvData = fs.readFileSync(csvPath, "utf8");
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-PaperDeliveryDriverCapacities","file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode, 500);
+        assert.strictEqual(body.message, "Unable to retrieve active tenderId");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid bucketName is provided.", async () => {
+        const originalBucketName = process.env.BUCKET_NAME;
+        process.env.BUCKET_NAME = "";
+        const csvPath = path.join(__dirname, "capacitySample.csv");
+        const csvData = fs.readFileSync(csvPath, "utf8");
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-PaperDeliveryDriverCapacities","file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode, 500);
+        assert.strictEqual(body.message, "Environment variable BUCKET_NAME must be defined");
+
+        afterEach(() => {
+            process.env.BUCKET_NAME = originalBucketName;
+        });
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid filename is provided.", async () => {
+        const csvPath = path.join(__dirname, "capacitySample.csv");
+        const csvData = fs.readFileSync(csvPath, "utf8");
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-PaperDeliveryDriverCapacities",""] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode, 500);
+        assert.strictEqual(body.message, "Required parameter must be [paperDeliveryDriverCapacitiesTableName, fileName]");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid unifiedDeliveryDriver is provided.", async () => {
+        let csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\n ;87100;2024-06-01;10;20;AR";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Field unifiedDeliveryDriver is required and cannot be empty");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when duplicated data is provided case 1.", async () => {
+        let csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste;87100;2024-06-01;10;20;AR,RS\nPoste;87100;2024-06-01;10;20;890,RS";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Duplicated key");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when duplicated data is provided case 2.", async () => {
+        let csvData ="unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste;87100;2024-06-01;10;20;AR,RS\nPoste;87100;2024-06-01;100;200;AR,RS";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Duplicated key");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid geokey is provided.", async () => {
+        const csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste; ;2024-06-01;10;20;AR";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Field geoKey is required and cannot be empty");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid capacity is provided.", async () => {
+        const csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste;87100;2024-06-01;;;AR";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Field capacity is required and cannot be empty");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an empty products is provided.", async () => {
+        const csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste;87100;2024-06-01;10;20;";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Field products is empty");
+    });
+
+    it("INSERT_MOCK_CAPACITIES Throws an exception when an invalid product is provided.", async () => {
+        const csvData = "unifiedDeliveryDriver;geoKey;activationDateFrom;capacity;peakCapacity;products\nPoste;87100;2024-06-01;10;20;ZZ";
+        s3Mock.on(GetObjectCommand).resolves({
+            Body: Readable.from([csvData])
+        });
+        ddbMock.on(BatchWriteCommand).resolves({});
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "20250319" } }))
+        });
+
+        const result = await handler({ operationType: "INSERT_MOCK_CAPACITIES", parameters: ["pn-paperDeliveryDriverCapacityMock", "file.csv"] });
+        const body = JSON.parse(result.body);
+        assert.strictEqual(result.statusCode,500);
+        assert.strictEqual(body.message, "Field products contains a non valid product");
+    });
 
     it("GET_COUNTERS PRINT record found", async () => {
       const fakeItem = {
