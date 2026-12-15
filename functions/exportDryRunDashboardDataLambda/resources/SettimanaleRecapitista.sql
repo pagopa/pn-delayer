@@ -1,5 +1,5 @@
 WITH 
--- 1. UsedCapacity eliminando eventuali duplicati, prendendo lo stream più recente
+-- 1. UsedCapacity (un record per pool di prodotti) eliminando eventuali duplicati, prendendo lo stream più recente
 WeeklyUsedCapacities AS (
     SELECT *
     FROM (
@@ -7,10 +7,15 @@ WeeklyUsedCapacities AS (
             deliveryDate,
             unifiedDeliveryDriver, 
             geokey, 
+            -- Per retrocompatibilita, i record storici senza products usano il pool completo (890, AR, RS).
+            COALESCE(
+                array_sort(transform(products, p -> p._elem_value)),
+                ARRAY['890', 'AR', 'RS']
+            ) AS products,
             declaredCapacity, 
             usedCapacity,
             ROW_NUMBER() OVER (
-                PARTITION BY unifiedDeliveryDriver, geokey 
+                PARTITION BY unifiedDeliveryDriver, geokey, products
                 ORDER BY kinesis_dynamodb_ApproximateCreationDateTime DESC
             ) as rn
         FROM pn_paper_delivery_driver_used_capacities_json_view
@@ -22,14 +27,15 @@ WeeklyUsedCapacities AS (
 
 -- 2. Spedizioni del cutoff settimanale
 ShipmentsInCutoff AS (
-    SELECT requestId, cap, province
+    SELECT requestId, cap, province, productType
     FROM pn_delayer_paper_delivery_json_view
     WHERE <QUERY_CONDITION_Q1>
 ),
 
--- 3. WeeklyUsedCapacities arricchiete con la provincia associata
+-- 3. WeeklyUsedCapacities arricchiete con la provincia associata (solo spedizioni di prodotti appartenenti al pool)
 CapacitiesWithProvince AS (
     SELECT distinct c.*, b.province from WeeklyUsedCapacities c LEFT JOIN ShipmentsInCutoff b on (c.geokey=b.cap or c.geokey=b.province)
+        AND contains(c.products, UPPER(b.productType))
 ),
 
 -- 4. Calcolo Spedizioni in eccesso
@@ -37,6 +43,7 @@ Eccessi AS (
 SELECT
         c.unifiedDeliveryDriver,
         c.geokey,
+        c.products,
         -- Eccessi Totali
         COUNT(DISTINCT t1.requestId) AS eccessi_totali,
 
@@ -56,6 +63,7 @@ SELECT
     INNER JOIN WeeklyUsedCapacities c 
         ON t1.unifiedDeliveryDriver = c.unifiedDeliveryDriver
         AND (t1.cap = c.geokey OR t1.province = c.geokey)
+        AND contains(c.products, UPPER(t1.productType))
     WHERE t1.p_year='<YYYY>' 
       AND t1.p_month='<MM>' 
       AND t1.p_day='<DD>'
@@ -64,7 +72,8 @@ SELECT
       AND c.usedCapacity = c.declaredCapacity
     GROUP BY 
         c.unifiedDeliveryDriver, 
-        c.geokey
+        c.geokey,
+        c.products
 )
 
 -- 5. Output Finale
@@ -73,6 +82,7 @@ SELECT
     c.unifiedDeliveryDriver, 
     c.geokey,
     c.province,
+    array_join(c.products, ',') AS products,
     c.declaredCapacity, 
     c.usedCapacity, 
     COALESCE(e.eccessi_totali, 0) AS eccessi,
@@ -82,4 +92,5 @@ FROM CapacitiesWithProvince c
 LEFT JOIN Eccessi e 
     ON c.unifiedDeliveryDriver = e.unifiedDeliveryDriver 
     AND c.geokey = e.geokey
-ORDER BY e.eccessi_totali DESC, unifiedDeliveryDriver, geokey;
+    AND c.products = e.products
+ORDER BY e.eccessi_totali DESC, unifiedDeliveryDriver, geokey, products;
