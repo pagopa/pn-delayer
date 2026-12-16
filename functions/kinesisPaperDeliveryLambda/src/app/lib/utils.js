@@ -1,5 +1,10 @@
-const { LocalDate, DayOfWeek, TemporalAdjusters, Clock, Instant, ZoneOffset} = require("@js-joda/core");
+const { LocalDate, DayOfWeek, TemporalAdjusters, Instant, ZoneOffset} = require("@js-joda/core");
 const dayOfWeekEnv = process.env.KINESIS_PAPERDELIVERY_DELIVERYDATEDAYOFWEEK;
+const paperDeliveryTtlDays = parseInt(process.env.KINESIS_PAPERDELIVERY_TTLDAYS, 10) || 1825;
+
+function calculateTtl(ttlDays){
+  return Math.floor(Date.now() / 1000) + ttlDays * 86400;
+}
 
 function buildPaperDeliveryRecord(payload, deliveryWeek, delayed = false, skipSenderLimit = false) {
   const rsOrSecondAttempt = isRsOrSecondAttempt(payload);
@@ -27,7 +32,8 @@ function buildPaperDeliveryRecord(payload, deliveryWeek, delayed = false, skipSe
     senderPriority: senderPriority,
     deliveryDate: deliveryWeek,
     delayed: Boolean(delayed),
-    skipSenderLimit: Boolean(skipSenderLimit)
+    skipSenderLimit: Boolean(skipSenderLimit),
+    ttl: calculateTtl(paperDeliveryTtlDays)
   };
 
   if (payload.senderPaId && !rsOrSecondAttempt && payload.communicationType !== 'INFORMAL') {
@@ -89,7 +95,7 @@ function groupRecordsByProductAndProvince(records) {
     acc[key].push(record);
     return acc;
   }, {});
-};
+}
 
 function groupRecordsBySenderPaId(records) {
   return records.reduce((acc, record) => {
@@ -106,7 +112,7 @@ function groupRecordsBySenderPaId(records) {
     acc[key].push(record);
     return acc;
   }, {});
-};
+}
 
 function groupDelayedRecords(records) {
   return records.reduce((acc, record) => {
@@ -117,7 +123,7 @@ function groupDelayedRecords(records) {
     acc[key].push(record);
     return acc;
   }, {});
-};
+}
 
 function addPaperDeliveryRecord({
   eventItem,
@@ -148,5 +154,6 @@ module.exports = {
   getCurrentWeek,
   getDeliveryWeek,
   addPaperDeliveryRecord,
-  isRsOrSecondAttempt
+  isRsOrSecondAttempt,
+  calculateTtl
 };

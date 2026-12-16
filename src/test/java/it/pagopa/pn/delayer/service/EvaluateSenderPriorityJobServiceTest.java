@@ -15,6 +15,8 @@ import reactor.test.StepVerifier;
 import software.amazon.awssdk.enhanced.dynamodb.model.Page;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -103,6 +105,12 @@ class EvaluateSenderPriorityJobServiceTest {
                 false
         );
 
+        lowPriority.setTtl(1893456000L);
+        lowPriorityDelayed.setTtl(1893542400L);
+        lowPriorityDelayedWithPrevious.setTtl(1893628800L);
+        mediumPriority.setTtl(1893715200L);
+        highPriority.setTtl(1893801600L);
+
         Page<PaperDelivery> page = page(
                 List.of(lowPriorityDelayed, lowPriority, lowPriorityDelayedWithPrevious, mediumPriority, highPriority),
                 Collections.emptyMap()
@@ -113,10 +121,13 @@ class EvaluateSenderPriorityJobServiceTest {
         ArgumentCaptor<List<PaperDelivery>> captor = ArgumentCaptor.forClass(List.class);
         when(paperDeliveryUtils.transactReorderedDeliveries(captor.capture()))
                 .thenReturn(Mono.empty());
+        when(pnDelayerConfigs.getPaperDeliveryTtlDays()).thenReturn(1825);
+
+        long beforeExecution = Instant.now().getEpochSecond();
 
         StepVerifier.create(service.startSenderPriorityJob(senderPaId, deliveryWeek))
                 .verifyComplete();
-
+        long afterExecution = Instant.now().getEpochSecond();
         List<PaperDelivery> reordered = captor.getValue();
 
         assertEquals(5, reordered.size());
@@ -150,6 +161,14 @@ class EvaluateSenderPriorityJobServiceTest {
         assertEquals("RM~2025-01-03T10:00:01Z~req-low-3", reordered.getLast().getOldSk());
         assertEquals("2025-01-06T10:01:00Z", reordered.getLast().getVirtualNotificationSentAt());
         assertFalse(reordered.getLast().isSkipSenderLimit());
+
+        long ttlSeconds = Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : reordered) {
+            assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeExecution + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterExecution + ttlSeconds);
+        }
 
         verify(paperDeliveryUtils, times(1)).transactReorderedDeliveries(anyList());
     }
@@ -407,6 +426,7 @@ class EvaluateSenderPriorityJobServiceTest {
         paperDelivery.setProductType("AR");
         paperDelivery.setAttempt(0);
         paperDelivery.setDelayed(delayed);
+        paperDelivery.setTtl(Instant.now().plus(Duration.ofDays(pnDelayerConfigs.getPaperDeliveryTtlDays())).getEpochSecond());
         return paperDelivery;
     }
 }

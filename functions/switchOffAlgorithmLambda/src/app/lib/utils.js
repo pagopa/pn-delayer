@@ -1,3 +1,9 @@
+const paperDeliveryTtlDays = parseInt(process.env.DELAYER_PAPER_DELIVERY_TTLDAYS, 10) || 1825;
+
+function calculateTtl(ttlDays){
+  return Math.floor(Date.now() / 1000) + ttlDays * 86400;
+}
+
 function buildPaperDeliveryRecord(payload, deliveryWeek) {
   let date = retrieveDate(payload);
   return {
@@ -7,7 +13,7 @@ function buildPaperDeliveryRecord(payload, deliveryWeek) {
     createdAt: new Date().toISOString(),
     notificationSentAt: payload.notificationSentAt,
     prepareRequestDate: payload.prepareRequestDate,
-    priority: priority,
+    priority: payload.priority,
     productType: payload.productType,
     senderPaId: payload.senderPaId,
     province: payload.province,
@@ -24,9 +30,10 @@ function buildPaperDeliveryRecord(payload, deliveryWeek) {
     virtualNotificationSentAt: payload.virtualNotificationSentAt,
     oldSk: payload.oldSk,
     delayed: payload.delayed,
-    skipSenderLimit: payload.skipSenderLimit
+    skipSenderLimit: payload.skipSenderLimit,
+    ttl: payload.ttl != null && payload.ttl > 0 ? payload.ttl : calculateTtl(paperDeliveryTtlDays)
   };
-};
+}
 
 function retrieveDate(payload) {
     if (payload.productType === "RS" || (payload.attempt && parseInt(payload.attempt, 10) === 1)) {

@@ -34,6 +34,7 @@ class PnDelayerUtilsTest {
     void setUp() {
         PnDelayerConfigs pnDelayerConfigs = new PnDelayerConfigs();
         pnDelayerConfigs.setDeliveryDateDayOfWeek(1);
+        pnDelayerConfigs.setPaperDeliveryTtlDays(1825);
         pnDelayerUtils = new PnDelayerUtils(pnDelayerConfigs, new PrintCapacityUtils(pnDelayerConfigs));
     }
 
@@ -141,15 +142,41 @@ class PnDelayerUtilsTest {
         List<PaperDelivery> paperDeliveries = new ArrayList<>();
         paperDeliveries.add(createPaperDelivery("AR","00178", "RM", "paId1", 1, 2));
         paperDeliveries.add(createPaperDelivery("AR","00179", "RM", "paId2", 1, 2));
+        paperDeliveries.get(0).setTtl(1893456000L);
+        paperDeliveries.get(1).setTtl(1924992000L);
         SenderLimitJobProcessObjects senderLimitJobProcessObjects = new SenderLimitJobProcessObjects();
         senderLimitJobProcessObjects.setSendToResidualCapacityStep(paperDeliveries);
 
         LocalDate deliveryWeek = LocalDate.parse("2023-10-02");
+        long beforeMapping = Instant.now().getEpochSecond();
         List<PaperDelivery> result = pnDelayerUtils.mapItemForResidualCapacityStep(senderLimitJobProcessObjects, deliveryWeek);
+        long afterMapping = Instant.now().getEpochSecond();
 
         assertEquals(2, result.size());
         assertTrue(result.stream().allMatch(delivery -> delivery.getPk().equalsIgnoreCase("2023-10-02~" + WorkflowStepEnum.EVALUATE_RESIDUAL_CAPACITY.name())
         && delivery.getSk().equalsIgnoreCase(String.join("~", delivery.getUnifiedDeliveryDriver(), delivery.getProvince(), String.valueOf(delivery.getPriority()),  "2023-10-01T12:00:00Z", delivery.getRequestId()))));
+        assertEquals(2, result.size());
+        assertTrue(result.stream().allMatch(delivery ->
+                delivery.getPk().equalsIgnoreCase(
+                        "2023-10-02~" + WorkflowStepEnum.EVALUATE_RESIDUAL_CAPACITY.name()
+                )
+                        && delivery.getSk().equalsIgnoreCase(String.join(
+                        "~",
+                        delivery.getUnifiedDeliveryDriver(),
+                        delivery.getProvince(),
+                        String.valueOf(delivery.getPriority()),
+                        "2023-10-01T12:00:00Z",
+                        delivery.getRequestId()
+                ))
+        ));
+
+        long ttlSeconds = java.time.Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : result) {
+            Assertions.assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeMapping + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterMapping + ttlSeconds);
+        }
     }
 
     @Test
@@ -157,16 +184,41 @@ class PnDelayerUtilsTest {
         List<PaperDelivery> paperDeliveries = new ArrayList<>();
         paperDeliveries.add(createPaperDelivery("AR","00178", "RM", "paId1", 1,2));
         paperDeliveries.add(createPaperDelivery("AR","00179", "RM", "paId2", 1, 2));
+        paperDeliveries.get(0).setTtl(1893456000L);
+        paperDeliveries.get(1).setTtl(1924992000L);
 
         LocalDate deliveryWeek = LocalDate.parse("2023-10-02");
         SenderLimitJobProcessObjects senderLimitJobProcessObjects = new SenderLimitJobProcessObjects();
         senderLimitJobProcessObjects.setSendToDriverCapacityStep(paperDeliveries);
-
+        long beforeMapping = Instant.now().getEpochSecond();
         List<PaperDelivery> result = pnDelayerUtils.mapItemForEvaluateDriverCapacityStep(senderLimitJobProcessObjects, deliveryWeek);
-
+        long afterMapping = Instant.now().getEpochSecond();
         assertEquals(2, result.size());
         assertTrue(result.stream().allMatch(delivery -> delivery.getPk().equalsIgnoreCase("2023-10-02~" + WorkflowStepEnum.EVALUATE_DRIVER_CAPACITY.name())
                 && delivery.getSk().equalsIgnoreCase(String.join("~", delivery.getUnifiedDeliveryDriver(), delivery.getProvince(), String.valueOf(delivery.getPriority()),  "2023-10-01T12:00:00Z", delivery.getRequestId()))));
+
+        assertEquals(2, result.size());
+        assertTrue(result.stream().allMatch(delivery ->
+                delivery.getPk().equalsIgnoreCase(
+                        "2023-10-02~" + WorkflowStepEnum.EVALUATE_DRIVER_CAPACITY.name()
+                )
+                        && delivery.getSk().equalsIgnoreCase(String.join(
+                        "~",
+                        delivery.getUnifiedDeliveryDriver(),
+                        delivery.getProvince(),
+                        String.valueOf(delivery.getPriority()),
+                        "2023-10-01T12:00:00Z",
+                        delivery.getRequestId()
+                ))
+        ));
+
+        long ttlSeconds = java.time.Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : result) {
+            Assertions.assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeMapping + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterMapping + ttlSeconds);
+        }
     }
 
     @Test
@@ -291,13 +343,38 @@ class PnDelayerUtilsTest {
         List<PaperDelivery> paperDeliveries = new ArrayList<>();
         paperDeliveries.add(createPaperDelivery("AR","00178", "RM", "paId1", 1, 2));
         paperDeliveries.add(createPaperDelivery("AR","00179", "RM", "paId2", 1, 2));
+        paperDeliveries.get(0).setTtl(1893456000L);
+        paperDeliveries.get(1).setTtl(1924992000L);
 
         LocalDate deliveryWeek = LocalDate.parse("2023-10-02");
+        long beforeMapping = Instant.now().getEpochSecond();
         List<PaperDelivery> result = pnDelayerUtils.mapItemForEvaluatePrintCapacityStep(paperDeliveries, deliveryWeek);
+        long afterMapping = Instant.now().getEpochSecond();
 
         assertEquals(2, result.size());
         assertTrue(result.stream().allMatch(delivery -> delivery.getPk().equalsIgnoreCase("2023-10-02~" + WorkflowStepEnum.EVALUATE_PRINT_CAPACITY.name())
                 && delivery.getSk().equalsIgnoreCase(String.join("~", String.valueOf(delivery.getPriority()), "2023-10-01T12:00:00Z", delivery.getRequestId()))));
+
+        assertEquals(2, result.size());
+        assertTrue(result.stream().allMatch(delivery ->
+                delivery.getPk().equalsIgnoreCase(
+                        "2023-10-02~" + WorkflowStepEnum.EVALUATE_PRINT_CAPACITY.name()
+                )
+                        && delivery.getSk().equalsIgnoreCase(String.join(
+                        "~",
+                        String.valueOf(delivery.getPriority()),
+                        "2023-10-01T12:00:00Z",
+                        delivery.getRequestId()
+                ))
+        ));
+
+        long ttlSeconds = java.time.Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : result) {
+            Assertions.assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeMapping + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterMapping + ttlSeconds);
+        }
     }
 
     @Test
@@ -305,13 +382,37 @@ class PnDelayerUtilsTest {
         List<PaperDelivery> paperDeliveries = new ArrayList<>();
         paperDeliveries.add(createPaperDelivery("AR","00178", "RM", "paId1", 0, 3));
         paperDeliveries.add(createPaperDelivery("AR","00179", "RM", "paId2", 0, 3));
+        paperDeliveries.get(0).setTtl(1893456000L);
+        paperDeliveries.get(1).setTtl(1924992000L);
 
         LocalDate deliveryWeek = LocalDate.parse("2023-10-02");
+        long beforeMapping = Instant.now().getEpochSecond();
         List<PaperDelivery> result = pnDelayerUtils.mapItemForEvaluateSenderLimitOnNextWeek(paperDeliveries, deliveryWeek);
+        long afterMapping = Instant.now().getEpochSecond();
 
         assertEquals(2, result.size());
         assertTrue(result.stream().allMatch(delivery -> delivery.getPk().equalsIgnoreCase("2023-10-09~" + EVALUATE_SENDER_LIMIT.name())
                 && delivery.getSk().equalsIgnoreCase(String.join("~", delivery.getProvince(), "2023-10-01T12:00:00Z", delivery.getRequestId()))));
+        assertEquals(2, result.size());
+        assertTrue(result.stream().allMatch(delivery ->
+                delivery.getPk().equalsIgnoreCase(
+                        "2023-10-09~" + EVALUATE_SENDER_LIMIT.name()
+                )
+                        && delivery.getSk().equalsIgnoreCase(String.join(
+                        "~",
+                        delivery.getProvince(),
+                        "2023-10-01T12:00:00Z",
+                        delivery.getRequestId()
+                ))
+        ));
+
+        long ttlSeconds = java.time.Duration.ofDays(1825).getSeconds();
+
+        for (PaperDelivery delivery : result) {
+            Assertions.assertNotNull(delivery.getTtl());
+            assertTrue(delivery.getTtl() >= beforeMapping + ttlSeconds);
+            assertTrue(delivery.getTtl() <= afterMapping + ttlSeconds);
+        }
     }
 
     @Test
@@ -492,6 +593,7 @@ class PnDelayerUtilsTest {
         delivery.setDeliveryDate("2023-10-02");
         delivery.setPk("2023-10-02~EVALUATE_RESIDUAL_CAPACITY");
         delivery.setPrepareRequestDate("2023-10-01T12:00:00Z");
+        delivery.setTtl(Instant.now().getEpochSecond());
         return delivery;
     }
 }

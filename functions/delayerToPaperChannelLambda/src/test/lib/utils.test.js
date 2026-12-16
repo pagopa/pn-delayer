@@ -97,6 +97,67 @@ describe('mapToPaperDeliveryForGivenStep', () => {
       delayed: true,
       skipSenderLimit: true
     });
+    expect(result.ttl).to.be.a('number');
+    expect(result2.ttl).to.be.a('number');
+  });
+
+  it('sets ttl to now plus configured days (default 1825)', () => {
+    const payload = {
+      recipientNormalizedAddress: { pr: 'p', cap: '1', region: 'r' },
+      requestId: 'req1', productType: 'type1', senderPaId: 's', tenderId: 't',
+      notificationSentAt: '2025-01-01T00:00:00Z', prepareRequestDate: '2024-01-01T00:00:00Z',
+      unifiedDeliveryDriver: 'd', attempt: 0, iun: 'i', communicationType: 'LEGAL'
+    };
+    const before = Math.floor(Date.now() / 1000) + 1825 * 86400;
+    const result = mapToPaperDeliveryForGivenStep(payload, '2025-07-07', 'SENT_TO_PREPARE_PHASE_2');
+    const after = Math.floor(Date.now() / 1000) + 1825 * 86400;
+    expect(result.ttl).to.be.within(before, after);
+  });
+
+  it('preserves existing ttl when moving item to next week', () => {
+    const existingTtl = Math.floor(Date.now() / 1000) + 30 * 86400;
+    const item = {
+      requestId: 'request-1',
+      productType: 'AR',
+      attempt: 0,
+      province: 'RM',
+      notificationSentAt: '2025-01-01T00:00:00Z',
+      ttl: existingTtl
+    };
+
+    const result = mapToPaperDeliveryForGivenStep(
+        item,
+        '2025-01-01',
+        'EVALUATE_SENDER_LIMIT'
+    );
+
+    expect(result.pk).to.equal('2025-01-08~EVALUATE_SENDER_LIMIT');
+    expect(result.ttl).to.equal(existingTtl);
+  });
+
+  it('calculates ttl for a legacy item when moving it to next week', () => {
+    const item = {
+      requestId: 'request-legacy',
+      productType: 'AR',
+      attempt: 0,
+      province: 'RM',
+      notificationSentAt: '2025-01-01T00:00:00Z'
+    };
+
+    const ttlDays = 1825;
+    const ttlSeconds = ttlDays * 86400;
+    const before = Math.floor(Date.now() / 1000) + ttlSeconds;
+
+    const result = mapToPaperDeliveryForGivenStep(
+        item,
+        '2025-01-01',
+        'EVALUATE_SENDER_LIMIT'
+    );
+
+    const after = Math.floor(Date.now() / 1000) + ttlSeconds;
+
+    expect(result.pk).to.equal('2025-01-08~EVALUATE_SENDER_LIMIT');
+    expect(result.ttl).to.be.within(before, after);
   });
 });
 
