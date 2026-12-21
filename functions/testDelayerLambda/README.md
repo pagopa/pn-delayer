@@ -19,7 +19,7 @@ La lambda utilizza un dispatcher per supportare più tipi di operazioni utili pe
 | **GET_PAPER_DELIVERY**        | Restituisce le spedizioni data `deliveryDate` e `workFlowStep`.                                                                                                      | `["delayerPaperDeliveryTableName", "deliveryDate", "workFlowStep", "lastEvaluatedKey"]`  lastEvaluatedKey opzionale                                                                                                              |
 | **GET_SENDER_LIMIT**          | Restituisce le stime dichiarate dai mittenti. Se `pk` è presente esegue una get puntuale, altrimenti filtra per settimana di spedizione e provincia tramite GSI.     | `{ "table": "pn-PaperDeliverySenderLimit", "deliveryDate": "yyyy-MM-dd", "province"?, "lastEvaluatedKey"?, "pk"? }`                                                                                                              |
 | **GET_PRESIGNED_URL**         | Restituisce un URL presigned per l'upload o il download dei CSV delle spedizioni o delle capacità dichiarate dai recapitisti                                         | `{ "fileName", "checksumSha256B64"?, "presignedUrlType"? }`                                                                                                                                                                      |
-| **GET_DECLARED_CAPACITY**     | Legge la capacità dichiarata di un driver per una specifica data ed area geografica.                                                                                 | `["deliveryDriverCapacityTabelName", province", "deliveryDate"]`                                                                                                                                                                 |
+| **GET_DECLARED_CAPACITY**     | Legge la capacità dichiarata di un driver per una specifica data ed area geografica.                                                                                 | `["deliveryDriverCapacityTabelName", province", "deliveryDate", "product"]` product opzionale                                                                                                                                                     |
 | **INSERT_MOCK_CAPACITIES**    | Importa un CSV da S3 nella tabella `pn-PaperDeliveryDriverCapacitiesMock`.                                                                                           | `["deliveryDriverCapacityTableName","filename"]`                                                                                                                                                                                 |
 | **GET_COUNTERS**              | Restituisce l'entità del contatore per la verifica della capacità di stampa settimanale.                                                                             | `{table":"pn-PaperDeliveryCounters", "counterType": "one of PRINT, SUM_ESTIMATES, EXCLUDE", "deliveryDate": "yyyy-mm-dd", "province"?, "productType"?, "lastEvaluatedKey"?}`                                                     |
 | **INSERT_MOCK_SENDER_LIMITS** | Legge un file zip da S3 e avvia il flusso di caricamento commesse .                                                                                                  | `["zipFilename"]`                                                                                                                                                                                                                |
@@ -216,6 +216,12 @@ Le definizioni usate per le `CreateTable` sono mantenute in `src/app/mockTableDe
 {
   "operationType": "GET_DECLARED_CAPACITY",
   "parameters": ["pn-PaperDeliveryDriverCapacities","province", "deliveryDate"]
+}
+```
+```json
+{
+  "operationType": "GET_DECLARED_CAPACITY",
+  "parameters": ["pn-PaperDeliveryDriverCapacities","province", "deliveryDate", "product"]
 }
 ```
 

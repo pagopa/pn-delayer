@@ -21,7 +21,7 @@ process.env.DELETE_MOCK_TABLES_WAIT_DELAY_MS = "0";
 process.env.CDC_KINESIS_STREAM_ARN = "arn:aws:kinesis:eu-south-1:123456789012:stream/cdc-source";
 
 const { mockClient } = require("aws-sdk-client-mock");
-const { S3Client, GetObjectCommand , CopyObjectCommand, PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, GetObjectCommand , PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
 const { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand } = require("@aws-sdk/client-athena");
 const { DynamoDBClient, CreateTableCommand, DeleteTableCommand, DescribeTableCommand, EnableKinesisStreamingDestinationCommand, DescribeKinesisStreamingDestinationCommand } = require("@aws-sdk/client-dynamodb");
 const { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand } = require("@aws-sdk/lib-dynamodb");
@@ -182,7 +182,6 @@ describe("Lambda Delayer Dispatcher", () => {
         });
 
         const printCapacity = "180000";
-        const deliveryDay = "1";
 
         const result = await handler({ operationType: "RUN_ALGORITHM", parameters: ["pn-DelayerPaperDelivery",
                 "pn-PaperDeliveryDriverCapacities", "pn-PaperDeliveryDriverUsedCapacities",
@@ -283,7 +282,6 @@ describe("Lambda Delayer Dispatcher", () => {
         const fakeStartDate = new Date();
         sfnMock.on(StartExecutionCommand).resolves({ executionArn: fakeArn, startDate: fakeStartDate });
 
-         const deliveryDay = "1";
 
         const result = await handler({ operationType: "DELAYER_TO_PAPER_CHANNEL", parameters: ["pn-DelayerPaperDelivery",
                 "pn-PaperDeliveryCounters"] });
@@ -1039,17 +1037,42 @@ describe("Lambda Delayer Dispatcher", () => {
       assert.strictEqual(JSON.parse(result.body).message, "Parameter must be [executionArn]");
    });
 
-    it("GET_DECLARED_CAPACITY returns the item close range", async () => {
-        const fakeItem = {
-            pk: "tenderId1~unifiedDeliveryDriver1~geoKey1",
-            tenderIdGeoKey: "tenderId1~geoKey1",
-            activationDateFrom: "2025-01-01T00:00:00Z",
-            activationDateTo: "2025-12-31T00:00:00Z",
-            tenderId: "tenderId1",
-            unifiedDeliveryDriver: "unifiedDeliveryDriver1",
-            geoKey: "geoKey1",
-            capacity: 100
-        };
+    it("GET_DECLARED_CAPACITY returns the items close range [exclusive]", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                activationDateTo: "2025-12-31T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 300,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                activationDateTo: "2025-12-31T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                activationDateTo: "2025-12-31T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["RS"]
+            }
+        ];
 
         lambdaMock.on(InvokeCommand).resolves({
             Payload: Buffer.from(JSON.stringify({
@@ -1057,26 +1080,56 @@ describe("Lambda Delayer Dispatcher", () => {
             }))
         });
 
-        ddbMock.on(QueryCommand).resolves({ Items: [fakeItem] });
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
 
-        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z"];
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
         const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
         const body = JSON.parse(result.body);
 
-        assert.strictEqual(body.items.length, 1);
-        assert.deepStrictEqual(body.items[0].capacity, 100);
+        assert.strictEqual(body.items.length, 3);
+        assert.deepStrictEqual(
+            body.items.map(({ pk, products, capacity }) => ({ pk, products, capacity })),
+            [
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["890"], capacity: 300 },
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["AR"], capacity: 500 },
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["RS"], capacity: 400 }
+            ]
+        );
     });
 
-    it("GET_DECLARED_CAPACITY returns the item open range", async () => {
-        const fakeItem = {
-            pk: "tenderId1~unifiedDeliveryDriver1~geoKey1",
-            tenderIdGeoKey: "tenderId1~geoKey1",
-            activationDateFrom: "2025-01-01T00:00:00Z",
-            tenderId: "tenderId1",
-            unifiedDeliveryDriver: "unifiedDeliveryDriver1",
-            geoKey: "geoKey1",
-            capacity: 50
-        };
+    it("GET_DECLARED_CAPACITY returns the items open range [exclusive]", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 300,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["RS"]
+            }
+        ];
 
         lambdaMock.on(InvokeCommand).resolves({
             Payload: Buffer.from(JSON.stringify({
@@ -1084,14 +1137,283 @@ describe("Lambda Delayer Dispatcher", () => {
             }))
         });
 
-        ddbMock.on(QueryCommand).resolves({ Items: [fakeItem] });
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
 
-        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z"];
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.strictEqual(body.items.length, 3);
+    });
+
+    it("GET_DECLARED_CAPACITY returns the items open range [inclusive]", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["890","AR","RS"]
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({
+                body: { tenderId: "tenderId1" }
+            }))
+        });
+
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
         const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
         const body = JSON.parse(result.body);
 
         assert.strictEqual(body.items.length, 1);
-        assert.deepStrictEqual(body.items[0].capacity, 50);
+        assert.deepStrictEqual(
+            body.items.map(({ pk, products, capacity }) => ({ pk, products, capacity })),
+            [
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["890", "AR", "RS"], capacity: 500 }
+            ]
+        );
+    });
+
+    it("GET_DECLARED_CAPACITY returns the items open range [ibride]", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["AR","RS"]
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({
+                body: { tenderId: "tenderId1" }
+            }))
+        });
+
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.strictEqual(body.items.length, 2);
+        assert.deepStrictEqual(
+            body.items.map(({ pk, products, capacity }) => ({ pk, products, capacity })),
+            [
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["890"], capacity: 500 },
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["AR", "RS"], capacity: 400 }
+            ]
+        );
+    });
+
+    it("GET_DECLARED_CAPACITY returns the items open range filtered by product", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR","RS"]
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({
+                body: { tenderId: "tenderId1" }
+            }))
+        });
+
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z", "RS"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.strictEqual(body.items.length, 1);
+        assert.deepStrictEqual(
+            body.items.map(({ pk, products, capacity }) => ({ pk, products, capacity })),
+            [
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["AR", "RS"], capacity: 500 }
+            ]
+        );
+    });
+
+    it("GET_DECLARED_CAPACITY returns the items open range filtered by product 2", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["AR","RS"]
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({
+                body: { tenderId: "tenderId1" }
+            }))
+        });
+
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30", "890"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.strictEqual(body.items.length, 1);
+        assert.deepStrictEqual(
+            body.items.map(({ pk, products, capacity }) => ({ pk, products, capacity })),
+            [
+                { pk: "tenderId1~unifiedDeliveryDriver1~geoKey1", products: ["890"], capacity: 400 }
+            ]
+        );
+    });
+
+    it("GET_DECLARED_CAPACITY returns empty array if product doesn't exists", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~890",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 500,
+                products: ["890"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["AR","RS"]
+            },
+            {
+                pk: "tenderId1~unifiedDeliveryDriver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "unifiedDeliveryDriver1",
+                geoKey: "geoKey1",
+                capacity: 400,
+                products: ["AR","RS"]
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({
+                body: { tenderId: "tenderId1" }
+            }))
+        });
+
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z", "YYY"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.deepStrictEqual(body.items, []);
     });
 
     it("GET_DECLARED_CAPACITY returns empty array if no item found", async () => {
@@ -1103,11 +1425,69 @@ describe("Lambda Delayer Dispatcher", () => {
 
         ddbMock.on(QueryCommand).resolves({ Items: [] });
 
-        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z"];
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
         const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
 
         const body = JSON.parse(result.body);
         assert.deepStrictEqual(body.items, []);
+    });
+
+    it("GET_DECLARED_CAPACITY collects items from all pages and normalizes the pk", async () => {
+        const buildItem = (driver, product, capacity) => ({
+            pk: `tenderId1~${driver}~geoKey1~${product}`,
+            tenderIdGeoKey: "tenderId1~geoKey1",
+            activationDateFrom: "2025-01-01T00:00:00Z",
+            unifiedDeliveryDriver: driver,
+            geoKey: "geoKey1",
+            capacity,
+            products: [product]
+        });
+        const lastKey = { pk: "k", tenderIdGeoKey: "tenderId1~geoKey1", activationDateFrom: "2025-01-01T00:00:00Z" };
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "tenderId1" } }))
+        });
+
+        ddbMock.on(QueryCommand)
+            .resolvesOnce({ Items: [buildItem("driver1", "AR", 100)], LastEvaluatedKey: lastKey })
+            .resolvesOnce({ Items: [buildItem("driver2", "AR", 200)] });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        const calls = ddbMock.commandCalls(QueryCommand);
+        assert.strictEqual(calls.length, 2);
+        assert.deepStrictEqual(calls[1].args[0].input.ExclusiveStartKey, lastKey);
+
+        assert.strictEqual(body.items.length, 2);
+        assert.deepStrictEqual(body.items.map(i => i.pk).sort(), [
+            "tenderId1~driver1~geoKey1",
+            "tenderId1~driver2~geoKey1"
+        ]);
+    });
+
+    it("GET_DECLARED_CAPACITY treats items without products as assigned to all products", async () => {
+        const fakeItems = [
+            {
+                pk: "tenderId1~driver1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                unifiedDeliveryDriver: "driver1",
+                capacity: 100
+            }
+        ];
+
+        lambdaMock.on(InvokeCommand).resolves({
+            Payload: Buffer.from(JSON.stringify({ body: { tenderId: "tenderId1" } }))
+        });
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30", "RS"];
+        const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
+        const body = JSON.parse(result.body);
+
+        assert.strictEqual(body.items.length, 1);
+        assert.strictEqual(body.items[0].capacity, 100);
     });
 
     it("GET_DECLARED_CAPACITY throws error if parameters are missing", async () => {
@@ -1122,7 +1502,7 @@ describe("Lambda Delayer Dispatcher", () => {
             }))
         });
 
-        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z"];
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
         const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
         assert.strictEqual(JSON.parse(result.body).message, "No active tender found");
     });
@@ -1130,33 +1510,97 @@ describe("Lambda Delayer Dispatcher", () => {
     it("GET_DECLARED_CAPACITY groups by driver and returns most recent activation date", async () => {
         const fakeItems = [
             {
-                pk: "tenderId1~driver1~geoKey1",
+                pk: "tenderId1~driver1~geoKey1~890",
                 tenderIdGeoKey: "tenderId1~geoKey1",
                 activationDateFrom: "2025-01-01T00:00:00Z",
-                activationDateTo: "2025-12-31T00:00:00Z",
                 tenderId: "tenderId1",
                 unifiedDeliveryDriver: "driver1",
                 geoKey: "geoKey1",
-                capacity: 100
+                capacity: 100,
+                products: ["890","AR","RS"]
             },
             {
-                pk: "tenderId1~driver1~geoKey1",
+                pk: "tenderId1~driver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver1",
+                geoKey: "geoKey1",
+                capacity: 100,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver1",
+                geoKey: "geoKey1",
+                capacity: 100,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver1~geoKey1~890",
                 tenderIdGeoKey: "tenderId1~geoKey1",
                 activationDateFrom: "2025-06-01T00:00:00Z",
                 activationDateTo: "2025-12-31T00:00:00Z",
                 tenderId: "tenderId1",
                 unifiedDeliveryDriver: "driver1",
                 geoKey: "geoKey1",
-                capacity: 150
+                capacity: 150,
+                products: ["890","AR","RS"]
             },
             {
-                pk: "tenderId1~driver2~geoKey1",
+                pk: "tenderId1~driver1~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-06-01T00:00:00Z",
+                activationDateTo: "2025-12-31T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver1",
+                geoKey: "geoKey1",
+                capacity: 150,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver1~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-06-01T00:00:00Z",
+                activationDateTo: "2025-12-31T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver1",
+                geoKey: "geoKey1",
+                capacity: 150,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver2~geoKey1~890",
                 tenderIdGeoKey: "tenderId1~geoKey1",
                 activationDateFrom: "2025-01-01T00:00:00Z",
                 tenderId: "tenderId1",
                 unifiedDeliveryDriver: "driver2",
                 geoKey: "geoKey1",
-                capacity: 200
+                capacity: 200,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver2~geoKey1~AR",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver2",
+                geoKey: "geoKey1",
+                capacity: 200,
+                products: ["890","AR","RS"]
+            },
+            {
+                pk: "tenderId1~driver2~geoKey1~RS",
+                tenderIdGeoKey: "tenderId1~geoKey1",
+                activationDateFrom: "2025-01-01T00:00:00Z",
+                tenderId: "tenderId1",
+                unifiedDeliveryDriver: "driver2",
+                geoKey: "geoKey1",
+                capacity: 200,
+                products: ["890","AR","RS"]
             }
         ];
 
@@ -1168,7 +1612,7 @@ describe("Lambda Delayer Dispatcher", () => {
 
         ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
 
-        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30T00:00:00Z"];
+        const params = ["pn-PaperDeliveryDriverCapacities", "geoKey1", "2025-06-30"];
         const result = await handler({ operationType: "GET_DECLARED_CAPACITY", parameters: params });
         const body = JSON.parse(result.body);
 
@@ -1179,6 +1623,12 @@ describe("Lambda Delayer Dispatcher", () => {
         assert.deepStrictEqual(driver1Item.capacity, 150);
         assert.deepStrictEqual(driver1Item.activationDateFrom, "2025-06-01T00:00:00Z");
         assert.deepStrictEqual(driver2Item.capacity, 200);
+        assert.strictEqual(driver1Item.pk, "tenderId1~driver1~geoKey1");
+        assert.deepStrictEqual(driver1Item.products, ["890", "AR", "RS"]);
+
+        assert.strictEqual(driver2Item.pk, "tenderId1~driver2~geoKey1");
+        assert.deepStrictEqual(driver2Item.activationDateFrom, "2025-01-01T00:00:00Z");
+        assert.deepStrictEqual(driver2Item.products, ["890", "AR", "RS"]);
     });
 
   it("INSERT_MOCK_SENDER_LIMIT invokes file-ready lambda with presigned download url", async () => {
