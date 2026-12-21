@@ -21,7 +21,7 @@ process.env.DELETE_MOCK_TABLES_WAIT_DELAY_MS = "0";
 process.env.CDC_KINESIS_STREAM_ARN = "arn:aws:kinesis:eu-south-1:123456789012:stream/cdc-source";
 
 const { mockClient } = require("aws-sdk-client-mock");
-const { S3Client, GetObjectCommand , PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
 const { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand } = require("@aws-sdk/client-athena");
 const { DynamoDBClient, CreateTableCommand, DeleteTableCommand, DescribeTableCommand, EnableKinesisStreamingDestinationCommand, DescribeKinesisStreamingDestinationCommand } = require("@aws-sdk/client-dynamodb");
 const { DynamoDBDocumentClient, BatchWriteCommand, GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand } = require("@aws-sdk/lib-dynamodb");
@@ -70,30 +70,97 @@ describe("Lambda Delayer Dispatcher", () => {
         assert.strictEqual(JSON.parse(result.body).message.includes("Unsupported operationType"), true);
     });
 
-    it("GET_USED_CAPACITY returns the item", async () => {
-        const fakeItem = {
-            unifiedDeliveryDriverGeokey: "Sailpost~87100",
-            deliveryDate: "2025-06-30T00:00:00Z",
-            geoKey: "87100",
-            unifiedDeliveryDriver: "Sailpost",
-            usedCapacity: 572,
-            capacity: 1000,
-        };
-        ddbMock.on(GetCommand).resolves({ Item: fakeItem });
+    it("GET_USED_CAPACITY returns the items without product filter", async () => {
+        const fakeItems = [
+            {
+                pk: "Sailpost~87100~890",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 572,
+                capacity: 800,
+                products: ["890"]
+            },
+            {
+                pk: "Sailpost~87100~AR",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 573,
+                capacity: 1000,
+                products: ["AR"]
+            },
+            {
+                pk: "Sailpost~87100~RS",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 574,
+                capacity: 700,
+                products: ["RS"]
+            }
+        ];
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
         const params = ["pn-PaperDeliveryDriverUsedCapacities", "Sailpost", "87100", "2025-06-30T00:00:00Z"];
 
         const result = await handler({ operationType: "GET_USED_CAPACITY", parameters: params });
         assert.strictEqual(result.statusCode, 200);
         const body = JSON.parse(result.body);
-        assert.strictEqual(body.usedCapacity, 572);
+        assert.strictEqual(body.items.length, 3);
+        assert.deepStrictEqual(body.items[0].usedCapacity, 572);
+    });
+
+    it("GET_USED_CAPACITY returns the items filtered by product", async () => {
+        const fakeItems = [
+            {
+                pk: "Sailpost~87100~890",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 572,
+                capacity: 800,
+                products: ["890"]
+            },
+            {
+                pk: "Sailpost~87100~AR",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 573,
+                capacity: 1000,
+                products: ["AR"]
+            },
+            {
+                pk: "Sailpost~87100~RS",
+                deliveryDate: "2025-06-30T00:00:00Z",
+                geoKey: "87100",
+                unifiedDeliveryDriver: "Sailpost",
+                usedCapacity: 574,
+                capacity: 700,
+                products: ["RS"]
+            }
+        ];
+        ddbMock.on(QueryCommand).resolves({ Items: fakeItems });
+        const params = ["pn-PaperDeliveryDriverUsedCapacities", "Sailpost", "87100", "2025-06-30T00:00:00Z", "AR"];
+
+        const result = await handler({ operationType: "GET_USED_CAPACITY", parameters: params });
+        assert.strictEqual(result.statusCode, 200);
+        const body = JSON.parse(result.body);
+        assert.strictEqual(body.items.length, 1);
+        assert.deepStrictEqual(body.items[0].usedCapacity, 573);
+    });
+
+    it("GET_USED_CAPACITY throws error if parameters are missing", async () => {
+        const result = await handler({ operationType: "GET_USED_CAPACITY", parameters: [] });
+        assert.strictEqual(JSON.parse(result.body).message, "Parameters must be [paperDeliveryDriverUsedCapacitiesTableName, unifiedDeliveryDriver, geoKey, deliveryDate]");
     });
 
     it("GET_USED_CAPACITY item not found", async () => {
-        ddbMock.on(GetCommand).resolves({});
+        ddbMock.on(QueryCommand).resolves({ Items: [] });
         const params = ["pn-PaperDeliveryDriverUsedCapacities", "Nope", "00000", "2025-01-01T00:00:00Z"];
 
         const result = await handler({ operationType: "GET_USED_CAPACITY", parameters: params });
-        assert.strictEqual(JSON.parse(result.body).message, "Item not found");
+        assert.strictEqual(JSON.parse(result.body).items.length, 0);
     });
 
     it("returns matching rows array", async () => {

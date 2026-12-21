@@ -11,7 +11,7 @@ La lambda utilizza un dispatcher per supportare più tipi di operazioni utili pe
 | **IMPORT_DATA**               | Importa un CSV da S3 nella tabella `pn-DelayerPaperDelivery` tramite scritture `BatchWrite`.                                                                         | `["delayerPaperDeliveryTableName", "paperDeliveryCountersTableName", "senderLimitTableName", "usedSenderLimitTableName", "filename", "deliveryWeek"]` deliveryWeek opzionale                                                     |
 | **DELETE_DATA**               | Cancella i dati generati dal test dalle tabelle dynamo interessate partendo da un CSV presebte su S3 tramite cancellazioni `BatchWrite`.                             | `["delayerPaperDeliveryTableName","deliveryDriverUsedCapacityTableName", "usedSenderLimitTableName", "paperDeliveryCountersTableName","filename", "]` filename opzionale                                                         |
 | **DELETE_MOCK_TABLES**        | Cancella e ricrea le sole tabelle mock `pn-*` del Simulatore, evitando cancellazioni record-level.                                                                   | `[]`                                                                                                                                                                                                                             |
-| **GET_USED_CAPACITY**         | Legge la capacità utilizzata per la combinazione `unifiedDeliveryDriver~geoKey` alla `deliveryDate` indicata, dalla tabella `pn-PaperDeliveryDriverUsedCapacities`.  | `[ "paperDeliveryDriverUsedCapacitiesTableName", unifiedDeliveryDriver", "geoKey", "deliveryDate (ISO‑8601 UTC)" ]`                                                                                                              |
+| **GET_USED_CAPACITY**         | Legge la capacità utilizzata per la combinazione `unifiedDeliveryDriver~geoKey` alla `deliveryDate` indicata, dalla tabella `pn-PaperDeliveryDriverUsedCapacities`.  | `[ "paperDeliveryDriverUsedCapacitiesTableName", unifiedDeliveryDriver", "geoKey", "deliveryDate (ISO‑8601 UTC)", "product"]` product opzionale                                                                                  |
 | **GET_BY_REQUEST_ID**         | Restituisce **tutte** le righe aventi lo stesso `requestId` interrogando la GSI **`requestId-CreatedAt-index`** della tabella `pn-DelayerPaperDelivery`.             | `[ requestId ]`                                                                                                                                                                                                                  |
 | **RUN_ALGORITHM**             | Avvia la Step Function BatchWorkflowStateMachine passandole i parametri statici per i nomi delle tabelle.                                                            | `["delayerPaperDeliveryTableName","deliveryDriverCapacityTabelName","deliveryDriverUsedCapacityTableName", "senderLimitTableName","usedSenderLimitTableName", "paperDeliveryCountersTableName","printCapacity", "deliveryWeek"]` |
 | **DELAYER_TO_PAPER_CHANNEL**  | Avvia la Step Function DelayerToPaperChannelStateMachine passandole i parametri statici per i nomi delle tabelle.                                                    | `["delayerPaperDeliveryTableName","paperDeliveryCountersTableName"]`                                                                                                                                                             |
@@ -106,6 +106,12 @@ Le definizioni usate per le `CreateTable` sono mantenute in `src/app/mockTableDe
 {
   "operationType": "GET_USED_CAPACITY",
   "parameters": ["pn-PaperDeliveryDriverUsedCapacities", "Sailpost", "87100", "2025-06-30T00:00:00Z"]
+}
+```
+```json
+{
+  "operationType": "GET_USED_CAPACITY",
+  "parameters": ["pn-PaperDeliveryDriverUsedCapacities", "Sailpost", "87100", "2025-06-30T00:00:00Z", "AR"]
 }
 ```
 
@@ -386,15 +392,17 @@ SENDER_PRIORITY counterType
 
 ### Output GET_USED_CAPACITY
 
-* Item trovato → oggetto completo, ad esempio:
+* Items trovati → oggetto completo, ad esempio:
   ```json
-  {
-    "unifiedDeliveryDriverGeokey": "Sailpost~87100",
-    "deliveryDate": "2025-06-30T00:00:00Z",
-    "geoKey": "87100",
-    "unifiedDeliveryDriver": "Sailpost",
-    "usedCapacity": 572,
-    "capacity": 1000
+  { 
+    "items": [{
+      "unifiedDeliveryDriverGeokey": "Sailpost~87100",
+      "deliveryDate": "2025-06-30T00:00:00Z",
+      "geoKey": "87100",
+      "unifiedDeliveryDriver": "Sailpost",
+      "usedCapacity": 572,
+      "capacity": 1000
+    }]
   }
   ```
 * Item assente → `{ "message": "Item not found" }`
